@@ -190,7 +190,7 @@ async function syncOne(ref: FirebaseFirestore.DocumentReference, state: any): Pr
     } catch { status = "processing"; }
   }
   if (status === "paid") {
-    await crm("orders", { source: "website", reference: state.source_id, contact_id: state.contact_id, payment_status: "paid", currency: "INR", total_price: total, items, ...(capturedAt ? { purchased_at: capturedAt } : {}) });
+    await crm("orders", { source: "website", reference: state.source_id, order_number: data.order_number || undefined, contact_id: state.contact_id, payment_status: "paid", currency: "INR", total_price: total, items, ...(capturedAt ? { purchased_at: capturedAt } : {}) });
     await ref.update({ closed: true, synced_at: Timestamp.now() });
   } else {
     if (expired) { await ref.update({ closed: true }); return; }
@@ -222,7 +222,7 @@ async function syncCodOrder(ref: FirebaseFirestore.DocumentReference, state: any
   const status = String(data.status || "");
   if (state.cod_status === "paid") { await ref.update({ closed: true }); return; }
   const { items, total } = orderLines(data);
-  const base = { source: "website", reference: String(state.source_id), contact_id: state.contact_id, currency: "INR", total_price: total, items };
+  const base = { source: "website", reference: String(state.source_id), order_number: data.order_number || undefined, contact_id: state.contact_id, currency: "INR", total_price: total, items };
   if (status === "DELIVERED") {
     const deliveredAt: Date | undefined = data.delivered_at?.toDate?.();
     await crm("orders", { ...base, payment_status: "paid", ...(deliveredAt ? { purchased_at: deliveredAt.toISOString() } : {}) });
