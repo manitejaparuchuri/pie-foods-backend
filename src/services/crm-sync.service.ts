@@ -2,7 +2,7 @@ import crypto from "crypto";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { firestore } from "../config/firebase";
 import getRazorpayClient from "../config/razorpay";
-import { classifyRazorpay, normalizeCrmPhone, signRecovery } from "./crm-sync-policy";
+import { classifyRazorpay, normalizeCrmPhone, signInvoice, signRecovery } from "./crm-sync-policy";
 import { localPaymentsEnabled } from "./local-payments.service";
 
 const queue = firestore.collection("crm_checkout_sync");
@@ -190,7 +190,7 @@ async function syncOne(ref: FirebaseFirestore.DocumentReference, state: any): Pr
     } catch { status = "processing"; }
   }
   if (status === "paid") {
-    await crm("orders", { source: "website", reference: state.source_id, order_number: data.order_number || undefined, contact_id: state.contact_id, payment_status: "paid", currency: "INR", total_price: total, items, ...(capturedAt ? { purchased_at: capturedAt } : {}) });
+    await crm("orders", { source: "website", reference: state.source_id, order_number: data.order_number || undefined, contact_id: state.contact_id, payment_status: "paid", currency: "INR", total_price: total, items, ...orderExtras(state.source_id, data), ...(capturedAt ? { purchased_at: capturedAt } : {}) });
     await ref.update({ closed: true, synced_at: Timestamp.now() });
   } else {
     if (expired) { await ref.update({ closed: true }); return; }
@@ -210,6 +210,25 @@ function orderLines(data: any): { items: Array<{ sku: string; name: string; quan
   return { items, total };
 }
 
+/**
+ * What the WhatsApp order confirmation needs beyond the order lines: a signed invoice link (90 days),
+ * the path of the customer's order page (guests get their access token, as in the order emails),
+ * and whether it was paid online or is cash on delivery.
+ */
+function orderExtras(id: string, data: any): Record<string, string> {
+  const extras: Record<string, string> = { payment_method: data.payment_method === "COD" ? "COD" : "PREPAID" };
+  const secret = process.env.CRM_RECOVERY_SIGNING_SECRET || "";
+  const api = String(process.env.PUBLIC_API_BASE_URL || "https://api.piefoods.com").replace(/\/+$/, "");
+  if (secret.length >= 32 && /^https:\/\//.test(api)) {
+    extras.invoice_url = `${api}/api/orders/invoice/${signInvoice(id, Date.now() + 90 * 86400000, secret)}`;
+  }
+  const guestToken = data.is_guest ? String(data.guest_access_token || "") : "";
+  extras.order_path = guestToken
+    ? `order-confirmation/${encodeURIComponent(id)}?token=${encodeURIComponent(guestToken)}`
+    : `order-confirmation/${encodeURIComponent(id)}`;
+  return extras;
+}
+
 const COD_OPEN_STATUSES = ["PROCESSING", "SHIPPED", "OUT_FOR_DELIVERY"];
 
 /**
@@ -222,7 +241,7 @@ async function syncCodOrder(ref: FirebaseFirestore.DocumentReference, state: any
   const status = String(data.status || "");
   if (state.cod_status === "paid") { await ref.update({ closed: true }); return; }
   const { items, total } = orderLines(data);
-  const base = { source: "website", reference: String(state.source_id), order_number: data.order_number || undefined, contact_id: state.contact_id, currency: "INR", total_price: total, items };
+  const base = { source: "website", reference: String(state.source_id), order_number: data.order_number || undefined, contact_id: state.contact_id, currency: "INR", total_price: total, items, ...orderExtras(String(state.source_id), data) };
   if (status === "DELIVERED") {
     const deliveredAt: Date | undefined = data.delivered_at?.toDate?.();
     await crm("orders", { ...base, payment_status: "paid", ...(deliveredAt ? { purchased_at: deliveredAt.toISOString() } : {}) });

@@ -7,7 +7,7 @@ import {
   getGuestOrderController,
 } from '../controller/guest-order.controller';
 import { verifyToken } from '../middlewares/auth';
-import { downloadInvoice, downloadGuestInvoice } from '../controller/invoice.controller';
+import { downloadInvoice, downloadGuestInvoice, downloadSignedInvoice } from '../controller/invoice.controller';
 
 const router = Router();
 
@@ -34,6 +34,8 @@ const guestOrderReadLimiter = rateLimit({
 router.post('/guest', guestOrderIpLimiter, createGuestOrderController);
 router.get('/guest/:id', guestOrderReadLimiter, getGuestOrderController);
 router.get('/guest/:id/invoice', guestOrderReadLimiter, downloadGuestInvoice);
+// Signed invoice link sent on WhatsApp (fetched by Meta and opened by the customer). Before /:id routes.
+router.get('/invoice/:token', guestOrderReadLimiter, downloadSignedInvoice);
 
 router.post('/', verifyToken, createOrder);
 router.get('/my', verifyToken, getMyOrders);

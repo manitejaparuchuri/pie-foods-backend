@@ -22,10 +22,25 @@ export function signRecovery(orderId: string, expires: number, secret: string): 
 }
 
 export function readRecovery(token: string, secret: string, now = Date.now()): string | null {
+  return readSigned(token, secret, "", now);
+}
+
+// Invoice links are signed with a different HMAC input ("invoice." + body), so a checkout-recovery
+// token can never open an invoice and an invoice token can never open a checkout.
+export function signInvoice(orderId: string, expires: number, secret: string): string {
+  const body = Buffer.from(JSON.stringify({ id: orderId, exp: expires })).toString("base64url");
+  return `${body}.${crypto.createHmac("sha256", secret).update(`invoice.${body}`).digest("base64url")}`;
+}
+
+export function readInvoice(token: string, secret: string, now = Date.now()): string | null {
+  return readSigned(token, secret, "invoice.", now);
+}
+
+function readSigned(token: string, secret: string, prefix: string, now: number): string | null {
   if (!secret || token.length > 1024) return null;
   const [body, signature, extra] = token.split(".");
   if (!body || !signature || !/^[A-Za-z0-9_-]{43}$/.test(signature) || extra) return null;
-  const expected = crypto.createHmac("sha256", secret).update(body).digest("base64url");
+  const expected = crypto.createHmac("sha256", secret).update(`${prefix}${body}`).digest("base64url");
   if (signature.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) return null;
   try {
     const value = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));

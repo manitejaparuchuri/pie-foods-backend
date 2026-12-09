@@ -9,6 +9,7 @@ import {
   InvoiceItem,
 } from "../services/invoice-pdf.service";
 import { loadGuestOrderForAccess } from "../services/guest-order.service";
+import { readInvoice } from "../services/crm-sync-policy";
 
 const ordersCollection = firestore.collection("orders");
 const usersCollection = firestore.collection("users");
@@ -135,6 +136,30 @@ export const downloadInvoice = async (req: AuthRequest, res: Response) => {
     return sendPdf(res, pdf, invoiceData.displayOrderId);
   } catch (error: any) {
     console.error("DOWNLOAD INVOICE ERROR:", error?.message || error);
+    return res.status(500).json({ message: "Failed to generate invoice" });
+  }
+};
+
+/**
+ * GET /api/orders/invoice/:token — the signed invoice link sent with the WhatsApp order confirmation.
+ * The token names one order and expires; it only opens invoices of confirmed orders.
+ */
+export const downloadSignedInvoice = async (req: Request, res: Response) => {
+  try {
+    const orderId = readInvoice(String(req.params.token || ""), process.env.CRM_RECOVERY_SIGNING_SECRET || "");
+    if (!orderId) return res.status(404).json({ message: "Invoice not found" });
+    const snap = await ordersCollection.doc(orderId).get();
+    const data = snap.data() as Record<string, any> | undefined;
+    if (!data || String(data.status || "").toUpperCase() === "PENDING_PAYMENT") {
+      return res.status(404).json({ message: "Invoice not found" });
+    }
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    const invoiceData = await buildInvoiceData(orderId, data);
+    const pdf = await generateInvoicePdf(invoiceData);
+    return sendPdf(res, pdf, invoiceData.displayOrderId);
+  } catch (error: any) {
+    console.error("DOWNLOAD SIGNED INVOICE ERROR:", error?.message || error);
     return res.status(500).json({ message: "Failed to generate invoice" });
   }
 };
