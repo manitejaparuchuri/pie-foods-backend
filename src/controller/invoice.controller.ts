@@ -76,21 +76,49 @@ async function resolveAddress(data: Record<string, any>) {
   return undefined;
 }
 
+/** Name and email from users/{uid}; guest orders (no user_id) skip the lookup. */
+async function loadAccount(
+  data: Record<string, any>
+): Promise<{ name: string; email: string }> {
+  const uid = data.user_id ? String(data.user_id) : "";
+  if (!uid || (data.customer_name && data.customer_email)) {
+    return { name: "", email: "" };
+  }
+  try {
+    const snap = await usersCollection.doc(uid).get();
+    if (!snap.exists) return { name: "", email: "" };
+    const u = snap.data() as Record<string, unknown>;
+    return {
+      name: String(u.name || u.display_name || u.full_name || ""),
+      email: String(u.email || u.user_email || ""),
+    };
+  } catch {
+    return { name: "", email: "" }; // best-effort, like the address lookup
+  }
+}
+
 async function buildInvoiceData(
   orderId: string,
   data: Record<string, any>
 ): Promise<InvoiceData> {
   const orderDateTs = data.order_date as Timestamp | undefined;
+  // Logged-in orders carry no customer_name/email: read them from the user's
+  // profile, the same way the confirmation email's invoice does, so every copy
+  // of the invoice shows the customer's name instead of "CUSTOMER".
+  const account = await loadAccount(data);
+  const customerName = String(data.customer_name || account.name || "");
+  const address = await resolveAddress(data);
+  if (address && !address.name) address.name = customerName;
   return {
     orderId,
     displayOrderId: data.order_number
       ? String(data.order_number)
       : orderId.slice(0, 12),
     orderDate: orderDateTs ? orderDateTs.toDate() : new Date(),
-    customerName: data.customer_name ? String(data.customer_name) : undefined,
-    customerEmail: data.customer_email ? String(data.customer_email) : undefined,
+    customerName: customerName || undefined,
+    customerEmail: String(data.customer_email || account.email || "") || undefined,
     customerPhone: data.customer_phone ? String(data.customer_phone) : undefined,
-    shippingAddress: await resolveAddress(data),
+    shippingAddress: address,
     items: buildInvoiceItems(data.items),
     subtotalAmount: Number(data.subtotal_amount) || 0,
     couponDiscountAmount: Number(data.coupon_discount_amount) || 0,
